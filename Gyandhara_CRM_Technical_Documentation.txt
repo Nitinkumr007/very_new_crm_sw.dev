@@ -1,0 +1,1098 @@
+================================================================================
+         GYANDHARA INDUSTRIES — CRM SYSTEM
+         TECHNICAL DOCUMENTATION
+         Version 1.0 | March 2026 | Confidential / Internal Use Only
+================================================================================
+
+TABLE OF CONTENTS
+-----------------
+ 1. Executive Summary
+ 2. System Architecture
+ 3. Technology Stack
+ 4. Frontend Architecture
+    4.1 Project Structure
+    4.2 Pages & Screens
+    4.3 Context & State Management
+    4.4 Custom Hooks
+    4.5 Routing
+ 5. Backend Architecture
+    5.1 Server Entry Point
+    5.2 Full API Endpoint Reference
+    5.3 Authentication & Security
+    5.4 Database Connectivity
+ 6. Database Schema
+    6.1 Entity Relationship Summary
+    6.2 Table Definitions
+ 7. Key Features & User Flows
+ 8. Security Considerations
+ 9. Setup & Deployment Guide
+10. Environment Variables
+11. Known Issues & Technical Debt
+12. Future Enhancement Recommendations
+
+================================================================================
+1. EXECUTIVE SUMMARY
+================================================================================
+
+The Gyandhara Industries CRM (Customer Relationship Management) system is a
+full-stack web application managing the complete customer service lifecycle --
+from customer registration and ticket creation to resolution tracking, master
+data management, and analytics reporting.
+
+Core Business Workflows:
+  - Customer registration and lifecycle management
+  - Support ticket creation, assignment, tracking (Open > In Progress > Resolved > Closed)
+  - Area Sales Manager (ASM) and Regional Sales Manager (RSM) hierarchy
+  - Complaint categorization with SLA (Service Level Agreement) tracking
+  - Business intelligence: performance reports, SLA compliance, audit logs
+  - WhatsApp notification integration for customers and field agents
+
+Primary User Roles:
+  +----------------+---------------------+----------------------------------------+
+  | Role           | Access Level        | Primary Responsibilities               |
+  +----------------+---------------------+----------------------------------------+
+  | Admin          | Full Access         | Manage users, masters, tickets, reports|
+  | Support Agent  | Tickets + Customers | Create/manage tickets, search customers|
+  | Viewer         | Read-only           | View dashboards and analytics          |
+  +----------------+---------------------+----------------------------------------+
+
+================================================================================
+2. SYSTEM ARCHITECTURE
+================================================================================
+
+The application follows a Three-Tier Architecture:
+
+  +-------------------+------------------------------------------+
+  | Tier              | Technology                               |
+  +-------------------+------------------------------------------+
+  | Presentation      | React 19 + Vite + TypeScript + Tailwind  |
+  | Application       | Node.js + Express.js                     |
+  | Data              | Microsoft SQL Server (MSSQL)             |
+  +-------------------+------------------------------------------+
+
+Communication Flow:
+  Browser (React App at port 5173)
+    |
+    | HTTP REST Requests (JSON) with Authorization: Bearer <jwt>
+    v
+  Express.js Server (port 4001)
+    |
+    | SQL Queries via mssql parameterized inputs
+    v
+  SQL Server Database (port 1433)
+    |
+    | Recordsets returned as JSON arrays
+    v
+  (Response travels back up the same chain)
+
+Port Configuration:
+  - Frontend Dev Server (Vite):  http://localhost:5173
+  - Backend API (Express):       http://localhost:4001
+  - SQL Server:                  Default port 1433
+
+Note: Vite proxies all /api/* requests to Express during development,
+      so the frontend issues all requests to port 5173 without CORS issues.
+
+================================================================================
+3. TECHNOLOGY STACK
+================================================================================
+
+3.1 FRONTEND DEPENDENCIES
+--------------------------
+  Package              Version      Purpose
+  ------------------- ------------ -------------------------------------------
+  react                19.2.0       Core UI library
+  react-dom            19.2.0       DOM rendering engine
+  react-router-dom     7.13.0       Client-side routing & navigation
+  framer-motion        12.29.2      Animations and page transitions
+  lucide-react         0.563.0      SVG icon library
+  recharts             3.7.0        Charts and data visualization
+  tailwindcss          3.4.17       Utility-first CSS framework
+  xlsx                 0.18.5       Excel file export generation
+  date-fns             4.1.0        Date/time utility functions
+  clsx + tw-merge      latest       Conditional CSS class utilities
+  typescript           ~5.9.3       Static type checking
+  vite                 7.2.4        Dev server and production build tool
+
+3.2 BACKEND DEPENDENCIES
+--------------------------
+  Package              Purpose
+  ------------------- -------------------------------------------------------
+  express              HTTP web framework for the REST API server
+  mssql                Microsoft SQL Server client (connection pooling)
+  jsonwebtoken         JWT token generation & verification (HS256)
+  bcryptjs             Password hashing (bcrypt, salt rounds = 10)
+  dotenv               Environment variable loading from .env file
+  cors                 Cross-Origin Resource Sharing middleware
+  nodemon              Dev-mode auto-restart on file changes
+
+================================================================================
+4. FRONTEND ARCHITECTURE
+================================================================================
+
+4.1 PROJECT STRUCTURE
+-----------------------
+
+  src/
+  +-- main.tsx               # Entry point -- mounts <App> to DOM
+  +-- App.tsx                # Root component: context providers + router
+  +-- index.css              # Global styles (Tailwind + custom utilities)
+  |
+  +-- pages/
+  |   +-- Login.tsx          # Authentication screen (JWT login + reset)
+  |   +-- Dashboard.tsx      # Home screen with stats and charts
+  |   +-- Tickets.tsx        # Ticket list / Kanban board view
+  |   +-- CreateTicket.tsx   # Ticket creation wrapper + success/error modals
+  |   +-- Customers.tsx      # Customer profile management (CRUD)
+  |   +-- Calendar.tsx       # Ticket calendar visualization
+  |   +-- Reports.tsx        # Reports & analytics module (6 tabs)
+  |   +-- Masters.tsx        # Master data CRUD (Users, ASM, RSM, etc.)
+  |   +-- Settings.tsx       # User profile and system settings
+  |
+  +-- components/
+  |   +-- Sidebar.tsx        # Collapsible navigation sidebar
+  |   +-- Header.tsx         # Top navigation header bar
+  |   +-- CreateTicketForm.tsx # Full ticket creation form with customer search
+  |   +-- TicketDetail.tsx   # Ticket detail/edit modal
+  |   +-- TicketList.tsx     # Table listing component
+  |   +-- KanbanBoard.tsx    # Kanban drag board view
+  |   +-- Modal.tsx          # Generic modal wrapper
+  |
+  +-- context/
+  |   +-- AuthContext.tsx    # Global authentication state
+  |   +-- TicketContext.tsx  # Global ticket data state
+  |   +-- TabContext.tsx     # Multi-tab navigation state
+  |
+  +-- hooks/
+  |   +-- useMasters.ts      # Fetches active master reference data
+  |
+  +-- layouts/
+  |   +-- AppLayout.tsx      # Master layout: Sidebar + TabsBar + Main content
+  |
+  +-- types/
+      +-- ticket.ts          # TypeScript interface definitions
+
+4.2 PAGES & SCREENS
+---------------------
+
+  LOGIN.TSX
+    User authentication. Accepts User Code + Password.
+    Has a "Forgot Password" flow: requires User Code + registered mobile.
+    On success: stores JWT token in localStorage, redirects to dashboard.
+
+  DASHBOARD.TSX
+    Post-login home screen. Shows:
+      - Stat cards: Total / Open / Resolved / Closed tickets
+      - Ticket volume bar chart (by day of week) using Recharts
+      - Status distribution pie chart
+      - Priority breakdown chart
+      - Recent tickets table
+
+  TICKETS.TSX
+    Ticket management. Toggle between list view and Kanban board.
+    Supports: search bar, status filter, priority filter.
+    Each row or card opens TicketDetail component for editing.
+
+  CREATETICKET.TSX
+    Wrapper page for CreateTicketForm.
+    After ticket creation, shows a success modal with:
+      - Generated Ticket Number (TKT-XXXX)
+      - WhatsApp deep-link to notify the customer
+      - WhatsApp deep-link to notify the assigned ASM
+      - "Go to Tickets" button
+
+  CREATETICKETFORM.TSX
+    Primary ticket creation form. Two-panel layout:
+    LEFT PANEL (ticket form):
+      - Step 1: Search existing customer by name or mobile number
+                (Only Active customers returned via ?activeOnly=true)
+      - Step 2: If not found, create a new customer inline
+      - Step 3: Fill ticket details: Subject, Complaint Type (from master),
+                Priority (Low/Medium/High), ASM dropdown, RSM dropdown,
+                Detailed Description
+    RIGHT PANEL (history):
+      - Shows previous ticket history for selected customer
+      - Tickets can be "cloned" to pre-fill the current form
+
+  CUSTOMERS.TSX
+    Full customer profile management:
+      - Search customers by name or mobile
+      - Add new customers with type assignment
+      - Edit existing customer details
+      - Deactivate/reactivate customer status
+
+  REPORTS.TSX
+    Analytics module with 6 tabs:
+    (1) Overview   -- Stats cards, bar chart, pie charts
+    (2) Data       -- Full ticket table, column-level filters, Excel export
+    (3) Performance -- Per-agent: resolved/open/total counts, avg resolution hours
+    (4) SLA Status -- Per-ticket SLA compliance (Within SLA / Breached)
+    (5) Login Logs -- Session history: user, time, IP, device, status
+    (6) Masters    -- Interactive paginated grids for each master table
+                     (column filters, 20/50/100/All rows per page, Excel export)
+
+  MASTERS.TSX
+    Admin master data management. Sections:
+      - Users, RSMs, ASMs, Complaint Types, Customer Types,
+        Status Master, WhatsApp Templates
+    Each section: full CRUD with active/inactive toggling.
+
+  SETTINGS.TSX
+    User profile: update name, email, mobile, change password.
+    System preferences: dark/light mode toggle.
+
+4.3 CONTEXT & STATE MANAGEMENT
+---------------------------------
+
+  Context uses React Context API (no Redux).
+
+  AuthContext.tsx
+    State:  user, token, isAuthenticated
+    Methods: login(), logout(), resetPassword()
+
+  TicketContext.tsx
+    State:  tickets[], loading
+    Methods: addTicket(), updateTicket(), deleteTicket(), refreshTickets()
+    Note:   All tickets fetched from /api/tickets on initial mount.
+
+  TabContext.tsx
+    State:  tabs[], activeTabId
+    Methods: openTab(), closeTab(), updateTabPath()
+    Note:   Enables browser-tab-like multi-page navigation within the app.
+
+4.4 CUSTOM HOOKS
+------------------
+
+  useMasters.ts
+    Fetches all master reference lists on component mount.
+    IMPORTANT: All fetches append ?activeOnly=true to only return
+               active items for use in dropdowns and form fields.
+
+    Returns:
+      asmList          -- Active Area Sales Managers
+      rsmList          -- Active Regional Sales Managers
+      complaintTypeList -- Active complaint/issue category types
+      customerTypes    -- Active customer category types
+      loading          -- Combined loading boolean
+
+4.5 ROUTING
+-------------
+
+  Routing uses react-router-dom v7. Routes:
+
+    /             -> Dashboard
+    /tickets      -> Tickets (list/kanban)
+    /tickets/new  -> CreateTicket
+    /customers    -> Customers
+    /calendar     -> Calendar
+    /reports      -> Reports & Analytics
+    /masters      -> Master Data Management
+    /settings     -> User Settings
+
+  All authenticated routes are wrapped with a route guard in App.tsx
+  that checks AuthContext. Unauthenticated users are redirected to /login.
+
+  The Tab system (TabContext) overlays on top of routing and allows
+  multiple routes to be "open" simultaneously, similar to browser tabs.
+
+================================================================================
+5. BACKEND ARCHITECTURE
+================================================================================
+
+5.1 SERVER ENTRY POINT (server/index.js)
+------------------------------------------
+
+  Framework: Express.js
+  Entry:     server/index.js
+  Port:      process.env.PORT || 4001
+
+  Global Middleware:
+    cors()            -- Allows all cross-origin requests (restrict in prod)
+    express.json()    -- Parses JSON request bodies
+
+  Router Mounts:
+    app.use('/api/masters',           require('./masters'));
+    app.use('/api/tickets',           require('./tickets'));
+    app.use('/api/customers',         require('./customers'));
+    app.use('/api/reports-analytics', require('./reports'));
+
+  Inline Routes (in index.js):
+    POST /api/login
+    POST /api/logout
+    POST /api/reset-password
+    GET  /api/reports/login-log
+    GET  /api/health
+
+  Background Job:
+    setInterval every 10 minutes: marks sessions active for 10+ hours
+    as 'Auto-Logout' in the Login_Log table.
+
+5.2 FULL API ENDPOINT REFERENCE
+----------------------------------
+
+  AUTHENTICATION
+  ---------------
+  POST /api/login
+    Body:    { userCode, password }
+    Returns: { token, user: { id, code, name, role, email, loginId } }
+    Logic:   Fetches user by User_Code, compares bcrypt hash (with
+             plain-text fallback for legacy), signs JWT (8h expiry),
+             logs to Login_Log and Application_Logs.
+
+  POST /api/logout
+    Body:    { userId, loginId }
+    Returns: { message }
+    Logic:   Updates Login_Log Logout_Time & Status = 'Logged Out'.
+
+  POST /api/reset-password
+    Body:    { userCode, mobile, newPassword }
+    Returns: { message }
+    Logic:   Verifies userCode exists and mobile matches, then
+             bcrypt-hashes newPassword and updates Password_Hash.
+
+  GET /api/health
+    Returns: { status, message, timestamp }
+    Logic:   Runs SELECT 1 to verify DB connectivity.
+
+  TICKETS (/api/tickets)
+  -----------------------
+  GET /api/tickets
+    Auth:    Required (Bearer token)
+    Returns: Array of tickets with JOINs for:
+             Assigned_User (Full_Name from User_Master)
+             Creator_Name  (Full_Name from User_Master)
+             Complaint_Type (name from Complaint_Type_Master)
+
+  POST /api/tickets
+    Auth:    Required
+    Body:    { title, description, priority, complaint_type, complaintTypeId,
+               customer_id, customerName, customer_number, customer_address,
+               customer_type, asm_name, rsm_name, ... }
+    Returns: { ticketId, ticketNo }
+    Logic:   Auto-generates Ticket_No as TKT-XXXX (zero-padded count+1).
+             Looks up SLA hours from Complaint_Type_Master.
+
+  PUT /api/tickets/:id
+    Auth:    Required
+    Body:    Any subset of ticket fields to update
+    Returns: { message }
+
+  DELETE /api/tickets/:id
+    Auth:    Required
+    Returns: { message }
+
+  GET /api/tickets/customer/:customerId
+    Auth:    Required
+    Returns: Array of tickets for the specified customer (ticket history).
+
+  CUSTOMERS (/api/customers)
+  ---------------------------
+  GET /api/customers?activeOnly=true
+    Auth:    Required
+    Returns: Customers joined with Customer_Type_Name.
+             If activeOnly=true: WHERE customer_statu = 'Active'
+
+  GET /api/customers/search?q=<query>&activeOnly=true
+    Auth:    Required
+    Returns: Customers matching name or mobile number.
+             If activeOnly=true: restricts to Active customers only.
+
+  POST /api/customers
+    Auth:    Required
+    Body:    { customerName, customerNumber, customerAddress,
+               customerTypeId, customerStatus, cityName, pincode }
+    Returns: { customerId } or HTTP 409 if mobile already exists.
+
+  PUT /api/customers/:id
+    Auth:    Required
+    Body:    Customer fields to update
+    Returns: { message }
+
+  DELETE /api/customers/:id
+    Auth:    Required
+    Returns: { message }
+
+  MASTERS (/api/masters)
+  -----------------------
+  All master endpoints support the same CRUD pattern.
+  GET endpoints support ?activeOnly=true to filter Status_ID = 5 or 1.
+
+  RSM:
+    GET    /api/masters/rsm           -- List RSMs
+    POST   /api/masters/rsm           -- Create RSM
+    PUT    /api/masters/rsm/:id       -- Update RSM
+    DELETE /api/masters/rsm/:id       -- Delete RSM
+
+  ASM:
+    GET    /api/masters/asm           -- List ASMs (includes RSM_NAME)
+    POST   /api/masters/asm           -- Create ASM (auto-fetches RSM_NAME)
+    PUT    /api/masters/asm/:id       -- Update ASM (re-fetches RSM_NAME)
+    DELETE /api/masters/asm/:id       -- Delete ASM
+
+  Complaint Type:
+    GET    /api/masters/complaint-type
+    POST   /api/masters/complaint-type
+    PUT    /api/masters/complaint-type/:id
+    DELETE /api/masters/complaint-type/:id
+
+  Customer Type:
+    GET    /api/masters/customer-type
+    POST   /api/masters/customer-type
+    PUT    /api/masters/customer-type/:id
+    DELETE /api/masters/customer-type/:id
+
+  User:
+    GET    /api/masters/user          -- List users
+    POST   /api/masters/user          -- Create user (hashes password with bcrypt)
+    PUT    /api/masters/user/:id       -- Update user
+    DELETE /api/masters/user/:id       -- Delete user
+
+  Status Master:
+    GET    /api/masters/status
+    POST   /api/masters/status
+    PUT    /api/masters/status/:id
+    DELETE /api/masters/status/:id
+
+  WhatsApp Template:
+    GET    /api/masters/template
+    POST   /api/masters/template
+    PUT    /api/masters/template/:id
+    DELETE /api/masters/template/:id
+
+  REPORTS & ANALYTICS
+  --------------------
+  GET /api/reports/login-log
+    Returns: Login/logout history joined with User_Master (Full_Name, User_Code).
+
+  GET /api/reports-analytics/user-performance
+    Returns: Per-agent rows:
+             { Full_Name, Resolved_Tickets, Open_Tickets,
+               Total_Assigned, Avg_Resolution_Hours }
+
+  GET /api/reports-analytics/sla-status
+    Returns: Per-ticket rows:
+             { Ticket_No, Subject, Assigned_To, sla_hours,
+               Hours_Open, SLA_Status } 
+             SLA_Status = 'Within SLA' | 'Breached'
+
+5.3 AUTHENTICATION & SECURITY
+--------------------------------
+
+  JWT Authentication:
+    - Tokens signed using HS256 algorithm with JWT_SECRET from .env
+    - Token expiry: 8 hours
+    - Client stores token in localStorage
+    - Every API request sends: Authorization: Bearer <token>
+    - Middleware file: server/middleware/ (authenticateToken function)
+    - Routes NOT requiring auth: /api/login, /api/logout,
+      /api/reset-password, /api/health
+
+  Password Security:
+    - New passwords: bcrypt hashed (10 salt rounds) before storing
+    - Login: bcrypt.compare() first, then plain-text fallback for legacy
+    - Reset: verifies User_Code + Mobile match before allowing reset
+
+  SQL Injection Prevention:
+    - All queries use mssql .input('paramName', value) parameterization
+    - No string concatenation used to build SQL
+
+  Activity Auditing:
+    - logActivity() called after every significant user action
+    - Logs to Application_Logs: User_ID, Action_Type, Module_Name,
+      Description, IP_Address, Device_Info, Created_At
+
+5.4 DATABASE CONNECTIVITY (db.js)
+------------------------------------
+
+  Driver:     mssql (node-mssql npm package)
+  Pool:       Cached after first connect, reused across requests
+  Max connections: 10
+  Timeout:    30 seconds
+  Config:     Read from process.env.DB_SERVER, DB_NAME, DB_USER, DB_PASSWORD
+  Options:    encrypt: false, trustServerCertificate: true (adjust for prod)
+
+================================================================================
+6. DATABASE SCHEMA
+================================================================================
+
+6.1 ENTITY RELATIONSHIP SUMMARY
+----------------------------------
+
+  RSM_Master ────────────────────< ASM_Master         (FK: RSM_ID)
+  RSM_Master ────────────────────< User_Master        (FK: RSM_ID)
+  ASM_Master ────────────────────< User_Master        (FK: ASM_ID)
+  Customer_Type_Master ──────────< customers_profile  (FK: Customer_Type_ID)
+  Customer_Type_Master ──────────< User_Master        (FK: Customer_Type_ID)
+  User_Master ───────────────────< Ticket_Master      (FK: Assigned_To, Created_By)
+  Complaint_Type_Master ─────────< Ticket_Master      (FK: Complaint_Type_ID)
+  User_Master ───────────────────< Login_Log          (FK: User_ID)
+  User_Master ───────────────────< Application_Logs   (FK: User_ID)
+
+6.2 TABLE DEFINITIONS
+-----------------------
+
+  TABLE: RSM_Master
+  Purpose: Regional Sales Managers
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | RSM_ID          | INT IDENTITY PK    | Auto-increment primary key        |
+  | RSM_Code        | VARCHAR(20) UNIQUE | Short identifier code             |
+  | RSM_Name        | VARCHAR(100)       | Full name                         |
+  | Designation     | VARCHAR(50)        | Job role/designation              |
+  | Mobile          | VARCHAR(15)        | Contact number                    |
+  | Email           | VARCHAR(100)       | Email address                     |
+  | Region          | VARCHAR(100)       | Assigned sales region             |
+  | Status_ID       | INT FK             | 5=Active, 6=Inactive              |
+  | Created_At      | DATETIME           | Record creation timestamp         |
+  | Updated_At      | DATETIME           | Last update timestamp             |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: ASM_Master
+  Purpose: Area Sales Managers
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | ASM_ID          | INT IDENTITY PK    | Auto-increment primary key        |
+  | ASM_Code        | VARCHAR(20) UNIQUE | Short identifier code             |
+  | ASM_Name        | VARCHAR(100)       | Full name                         |
+  | Mobile          | VARCHAR(15)        | Contact number                    |
+  | Email           | VARCHAR(100)       | Email address                     |
+  | District        | VARCHAR(100)       | Assigned district                 |
+  | RSM_ID          | INT FK             | References RSM_Master             |
+  | RSM_NAME        | VARCHAR(100)       | Denormalized RSM name             |
+  | Status_ID       | INT FK             | 5=Active, 6=Inactive              |
+  | Created_At      | DATETIME           | Record creation timestamp         |
+  | Updated_At      | DATETIME           | Last update timestamp             |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: User_Master
+  Purpose: System users with login credentials
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | User_ID         | INT IDENTITY PK    | Auto-increment primary key        |
+  | User_Code       | VARCHAR(20) UNIQUE | Login username/code               |
+  | Full_Name       | VARCHAR(100)       | Display name                      |
+  | Mobile          | VARCHAR(15)        | Used for password reset verify    |
+  | Email           | VARCHAR(100)       | Email address                     |
+  | Password_Hash   | VARCHAR(255)       | bcrypt-hashed password            |
+  | Role            | VARCHAR(50)        | admin / agent / viewer            |
+  | RSM_ID          | INT FK             | Optional RSM association          |
+  | ASM_ID          | INT FK             | Optional ASM association          |
+  | Customer_Type_ID| INT FK             | Optional customer type link       |
+  | Status_ID       | INT FK             | Active/Inactive account status    |
+  | Created_At      | DATETIME           | Account creation timestamp        |
+  | Last_Login      | DATETIME           | Most recent successful login      |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: Ticket_Master
+  Purpose: Support tickets
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | Ticket_ID       | INT IDENTITY PK    | Auto-increment primary key        |
+  | Ticket_No       | VARCHAR(20) UNIQUE | Human-readable number (TKT-XXXX)  |
+  | Subject         | VARCHAR(200)       | Ticket title / summary            |
+  | Description     | TEXT               | Detailed issue description        |
+  | Status          | VARCHAR(20)        | Open/In Progress/Resolved/Closed  |
+  | Priority        | VARCHAR(20)        | Low / Medium / High               |
+  | Complaint_Type_ID | INT FK           | References Complaint_Type_Master  |
+  | Customer_Name   | VARCHAR(100)       | Denormalized customer name        |
+  | Assigned_To     | INT FK             | References User_Master (agent)    |
+  | Created_By      | INT FK             | References User_Master (creator)  |
+  | asm_name        | VARCHAR(100)       | Denormalized ASM name             |
+  | rsm_name        | VARCHAR(100)       | Denormalized RSM name             |
+  | customer_number | VARCHAR(50)        | Customer mobile (denormalized)    |
+  | customer_address| VARCHAR(255)       | Customer address (denormalized)   |
+  | customer_type   | VARCHAR(100)       | Customer type name (denormalized) |
+  | sla_hours       | INT                | SLA target hours from type master |
+  | customer_id     | INT                | FK to customers_profile           |
+  | Created_At      | DATETIME           | Creation timestamp                |
+  | Updated_At      | DATETIME           | Last update timestamp             |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: customers_profile
+  Purpose: Customer profiles
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | Customer_ID     | INT IDENTITY PK    | Auto-increment primary key        |
+  | Customer_Name   | VARCHAR(255)       | Full customer name                |
+  | Customer_Number | VARCHAR(50)        | Mobile number (enforced unique)   |
+  | Customer_Address| VARCHAR(500)       | Address text                      |
+  | Customer_Type_ID| INT FK             | References Customer_Type_Master   |
+  | customer_statu  | VARCHAR(50)        | Active/Inactive                   |
+  |                 |                    | *** TYPO: missing trailing 's' ** |
+  | tickets_count   | INT DEFAULT 0      | Count of associated tickets       |
+  | pincode         | VARCHAR(10)        | Postal/PIN code                   |
+  | city_name       | VARCHAR(100)       | City name                         |
+  | Created_At      | DATETIME           | Registration timestamp            |
+  | Updated_At      | DATETIME           | Last update timestamp             |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: Status_Master
+  Purpose: Shared reference status values
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | Status_ID       | INT IDENTITY PK    | Key: 1=Default, 5=Active, 6=Inact.|
+  | Status_Code     | VARCHAR(20) UNIQUE | Short code (e.g. ACTIVE, INACTIVE)|
+  | Status_Name     | VARCHAR(50)        | Display label                     |
+  | Description     | VARCHAR(200)       | Optional description              |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: Complaint_Type_Master
+  Purpose: Complaint/issue categories with SLA
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | Complaint_Type_ID | INT IDENTITY PK  | Auto-increment primary key        |
+  | Complaint_Code  | VARCHAR(20)        | Short code identifier             |
+  | Complaint_Name  | VARCHAR(100)       | Display name shown in dropdowns   |
+  | SLA_Hours       | INT                | Resolution target in hours        |
+  | Status_ID       | INT                | Active/Inactive FK reference      |
+  | Complaint_Type_Status | VARCHAR(50)  | Text status (redundant with above)|
+  | Created_At      | DATETIME           | Creation timestamp                |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: Customer_Type_Master
+  Purpose: Customer segmentation categories
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | Customer_Type_ID| INT IDENTITY PK    | Auto-increment primary key        |
+  | Customer_Type_Code | VARCHAR(20)     | Short unique code                 |
+  | Customer_Type_Name | VARCHAR(50)     | Display name (Retailer, etc.)     |
+  | Description     | VARCHAR(200)       | Optional description              |
+  | Status_ID       | INT                | Active/Inactive                   |
+  | Created_At      | DATETIME           | Creation timestamp                |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: Login_Log
+  Purpose: User session tracking
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | Login_ID        | INT IDENTITY PK    | Auto-increment primary key        |
+  | User_ID         | INT FK             | References User_Master            |
+  | User_Code       | VARCHAR(50)        | Denormalized user code            |
+  | Login_Time      | DATETIME           | Login timestamp                   |
+  | Logout_Time     | DATETIME           | Logout time (NULL = active)       |
+  | Login_Status    | VARCHAR(20)        | Success/Logged Out/Auto-Logout    |
+  | IP_Address      | VARCHAR(50)        | Client IP address                 |
+  | Device_Info     | VARCHAR(200)       | User-Agent string                 |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: Application_Logs
+  Purpose: Full audit trail for all user actions
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | Log_ID          | INT IDENTITY PK    | Auto-increment primary key        |
+  | User_ID         | INT                | Acting user                       |
+  | User_Code       | VARCHAR(50)        | Denormalized user code            |
+  | Action_Type     | VARCHAR(50)        | CREATE/UPDATE/DELETE/LOGIN/LOGOUT |
+  | Module_Name     | VARCHAR(50)        | TICKET/MASTER/AUTH/CUSTOMER       |
+  | Description     | NVARCHAR(MAX)      | Human-readable action description |
+  | IP_Address      | VARCHAR(50)        | Client IP at time of action       |
+  | Device_Info     | VARCHAR(200)       | User-Agent string                 |
+  | Created_At      | DATETIME           | Log entry timestamp               |
+  +-----------------+--------------------+-----------------------------------+
+
+  TABLE: WhatsApp_Template_Master
+  Purpose: Reusable WhatsApp message templates
+  +-----------------+--------------------+-----------------------------------+
+  | Column          | Type               | Description                       |
+  +-----------------+--------------------+-----------------------------------+
+  | Template_ID     | INT IDENTITY PK    | Auto-increment primary key        |
+  | Template_Name   | VARCHAR(100)       | Template display name             |
+  | Content         | NVARCHAR(MAX)      | Message body with placeholders    |
+  | Category        | VARCHAR(50)        | e.g. Ticket Update, Welcome       |
+  | Status_ID       | INT                | Active/Inactive                   |
+  | Created_At      | DATETIME           | Creation timestamp                |
+  | Updated_At      | DATETIME           | Last update timestamp             |
+  +-----------------+--------------------+-----------------------------------+
+
+  FOREIGN KEY RELATIONSHIPS:
+    ASM_Master.RSM_ID              -> RSM_Master.RSM_ID
+    User_Master.RSM_ID             -> RSM_Master.RSM_ID
+    User_Master.ASM_ID             -> ASM_Master.ASM_ID
+    User_Master.Customer_Type_ID   -> Customer_Type_Master.Customer_Type_ID
+    customers_profile.Customer_Type_ID -> Customer_Type_Master.Customer_Type_ID
+    Ticket_Master.Assigned_To      -> User_Master.User_ID
+    Ticket_Master.Created_By       -> User_Master.User_ID
+    Ticket_Master.Complaint_Type_ID -> Complaint_Type_Master.Complaint_Type_ID
+    Login_Log.User_ID              -> User_Master.User_ID
+    Application_Logs.User_ID       -> User_Master.User_ID
+
+================================================================================
+7. KEY FEATURES & USER FLOWS
+================================================================================
+
+  TICKET LIFECYCLE MANAGEMENT
+  -----------------------------
+  - Auto-generated sequential Ticket Numbers: TKT-XXXX (zero-padded)
+  - Full status lifecycle: Open > In Progress > Resolved > Closed
+  - Toggle between table list view and Kanban board view
+  - Filter tickets by: status, priority, and full-text search
+  - Ticket assignment to agents; ASM and RSM recorded per ticket
+  - SLA hours automatically pulled from linked Complaint Type
+  - Customer ticket history visible during new ticket creation (right panel)
+  - Clone previous ticket: copies Subject/Description/Type into new form
+
+  CUSTOMER MANAGEMENT
+  ---------------------
+  - Duplicate mobile number prevention (HTTP 409 if already exists)
+  - Active/Inactive status toggle (inactive customers hidden from ticket search)
+  - Customer Type categorization (Retailer, Distributor, Farmer, etc.)
+  - Search in ticket creation returns only Active customers (?activeOnly=true)
+  - Inline new customer creation if customer not found during ticket creation
+
+  MASTER DATA MANAGEMENT
+  ------------------------
+  - RSM Master:            Region-level sales manager records
+  - ASM Master:            Area-level managers, each linked to a parent RSM
+  - Complaint Type Master: Issue categories with SLA hours per type
+  - Customer Type Master:  Customer segmentation categories
+  - User Master:           System accounts with role and password management
+  - Status Master:         Shared status reference table used across all masters
+  - WhatsApp Template:     Reusable notification message templates
+  - All masters: Active/Inactive toggle; only Active records appear in forms
+
+  REPORTS & ANALYTICS
+  ---------------------
+  (1) Overview Tab:
+      - Ticket volume bar chart (tickets per day/week)
+      - Status distribution pie chart
+      - Priority breakdown visualization
+      - Key stat cards: Total / Open / Resolved / Closed
+
+  (2) Data Tab:
+      - Full ticket data table
+      - Per-column text filters (type to narrow results)
+      - Excel export of filtered data (xlsx)
+      - Pagination: 20 / 50 / 100 / All rows per page
+
+  (3) Performance Tab:
+      - Per-agent metrics: resolved count, open count, total assigned
+      - Average resolution time in hours
+
+  (4) SLA Tab:
+      - Per ticket: Ticket No, Subject, Assigned Agent, SLA Target, Hours Open
+      - Status: "Within SLA" (green) or "Breached" (red)
+
+  (5) Login Logs Tab:
+      - Complete user session history
+      - Columns: User, Login Time, Logout Time, Status, IP, Device
+
+  (6) Masters Tab:
+      - Interactive data grids for each master table
+      - Column-level text filters
+      - Rows per page selector: 20 / 50 / 100 / All
+      - Previous / Next page navigation with page count indicator
+      - Download filtered data as Excel file
+
+  WHATSAPP NOTIFICATION INTEGRATION
+  ------------------------------------
+  - After ticket creation, two WhatsApp deep links are generated:
+    (a) Customer notification link
+    (b) Assigned ASM/field agent notification link
+  - Format: https://wa.me/91{mobile}?text={URL-encoded message}
+  - Message includes: Ticket No, Subject, Customer Name, Priority
+  - WhatsApp Template Master stores admin-configurable message formats
+
+  UI / UX FEATURES
+  ------------------
+  - Collapsible Sidebar:
+      * Desktop: collapses to 80px (icons only) by default
+      * Expands to 260px on mouse hover
+      * Uses Framer Motion for smooth slide animation
+  - Multi-Tab Navigation:
+      * Open multiple pages simultaneously (like browser tabs)
+      * Each tab maintains its own navigation history
+      * Built on custom TabContext
+  - Dark Mode: full dark/light theme toggle in Settings
+  - Animations: Framer Motion for page transitions, modals, sidebar
+  - Responsive: Mobile drawer sidebar with overlay; desktop fixed sidebar
+  - Notifications: Success/error modals for all async form submissions
+
+================================================================================
+8. SECURITY CONSIDERATIONS
+================================================================================
+
+  JWT AUTHENTICATION
+    - Algorithm: HS256 with JWT_SECRET from environment variable
+    - Expiry: 8 hours per token
+    - Storage: localStorage (client-side)
+    - All protected routes check: Authorization: Bearer <token>
+    - Unauthenticated requests receive: HTTP 401 Unauthorized
+
+  PASSWORD SECURITY
+    - Storage: bcrypt hash with 10 salt rounds
+    - Login: bcrypt.compare() used first
+    - Legacy fallback: plain-text comparison if bcrypt fails (to be removed)
+    - Reset: requires User_Code + matching mobile number
+
+  SQL INJECTION PREVENTION
+    - All SQL queries use mssql parameterized inputs: .input('name', value)
+    - No string-built SQL queries anywhere in the codebase
+
+  CORS POLICY
+    - Current: cors() allows ALL origins
+    - Risk: If server is internet-facing, any domain can call the API
+    - Action: Restrict to specific origin in production
+
+  AUDIT LOGGING
+    - All CREATE, UPDATE, DELETE, LOGIN, LOGOUT actions logged to Application_Logs
+    - Fields logged: User_ID, User_Code, Action_Type, Module_Name,
+                     Description, IP_Address, Device_Info, Created_At
+    - Login sessions tracked separately in Login_Log
+
+  INPUT VALIDATION
+    - Basic: null/empty checks present on required fields
+    - Missing: no formal validation library (Joi, Zod, express-validator)
+    - Risk: Malformed data types can cause unhandled SQL errors
+
+  PRODUCTION SECURITY CHECKLIST
+    [ ] JWT_SECRET: 32+ random characters, stored in env var, never in code
+    [ ] Restrict CORS to the specific frontend domain
+    [ ] Enforce HTTPS/TLS for all traffic
+    [ ] Add rate limiting on /api/login (prevent brute force)
+    [ ] Remove plain-text password fallback after migrating all accounts
+    [ ] Add OTP/email step to password reset flow
+    [ ] Use a least-privilege SQL Server login (not 'sa')
+    [ ] Add express-validator or Joi for comprehensive input validation
+
+================================================================================
+9. SETUP & DEPLOYMENT GUIDE
+================================================================================
+
+  PREREQUISITES
+  --------------
+  - Node.js v18 or higher
+  - npm (bundled with Node.js)
+  - Microsoft SQL Server (any recent version, local or remote)
+  - SQL Server Management Studio (SSMS) for database initialization
+  - Git (optional, for cloning repository)
+
+  STEP-BY-STEP INSTALLATION
+  ---------------------------
+
+  Step 1 — Clone or download the repository:
+    git clone <repository-url>
+    cd CRM.DEV
+
+  Step 2 — Install frontend dependencies:
+    npm install
+
+  Step 3 — Install backend dependencies:
+    cd server
+    npm install
+    cd ..
+
+  Step 4 — Configure environment variables:
+    Create the file: server/.env
+    Add the following content (replace values with your actual config):
+    ------------------------------------------------------------------
+    DB_SERVER=<your-sql-server-hostname-or-ip>
+    DB_NAME=Gyandhara_CRM
+    DB_USER=<your-sql-username>
+    DB_PASSWORD=<your-sql-password>
+    JWT_SECRET=<random-32-plus-character-secret>
+    PORT=4001
+    ------------------------------------------------------------------
+
+  Step 5 — Initialize the database:
+    Open SQL Server Management Studio (SSMS)
+    Connect to your SQL Server instance
+    Open and execute the file: server/schema.sql
+    This creates all tables, columns, constraints, and foreign keys.
+
+  Step 6 — Start the backend server:
+    cd server
+    npm run dev
+    # Nodemon starts Express at http://localhost:4001
+    # You should see: "Server running on http://localhost:4001"
+    # And: "Connected to SQL Server successfully"
+
+  Step 7 — Start the frontend development server:
+    # Open a NEW terminal from the root project folder
+    npm run dev
+    # Vite starts at http://localhost:5173
+    # Open this URL in your browser
+
+  PRODUCTION BUILD
+  -----------------
+    # Build optimized production frontend
+    npm run build
+    # Output goes to: dist/ folder
+
+    # Serve dist/ using:
+    #   - Nginx (reverse proxy to Express on 4001)
+    #   - Apache with mod_proxy
+    #   - 'serve' npm package: npx serve dist/
+
+    # Run backend in production with pm2:
+    npm install -g pm2
+    cd server
+    pm2 start index.js --name "crm-backend"
+    pm2 save
+
+================================================================================
+10. ENVIRONMENT VARIABLES
+================================================================================
+
+  All variables go in: server/.env
+  WARNING: Never commit .env to source control (add to .gitignore)
+
+  +--------------------+---------------------------+----------+---------------------------+
+  | Variable           | Example Value             | Required | Description               |
+  +--------------------+---------------------------+----------+---------------------------+
+  | DB_SERVER          | localhost / 192.168.1.50  | YES      | SQL Server host or IP     |
+  | DB_NAME            | Gyandhara_CRM             | YES      | Database catalog name     |
+  | DB_USER            | sa                        | YES      | SQL Server username       |
+  | DB_PASSWORD        | P@ssw0rd!                 | YES      | SQL Server password       |
+  | JWT_SECRET         | r@nd0mK3yStr1ng!32chars   | YES      | JWT signing key           |
+  | PORT               | 4001                      | NO       | Express port (def: 4001)  |
+  +--------------------+---------------------------+----------+---------------------------+
+
+================================================================================
+11. KNOWN ISSUES & TECHNICAL DEBT
+================================================================================
+
+  ISSUE 1: Column Name Typo — customer_statu
+  -------------------------------------------
+  Table:   customers_profile
+  Problem: The column that stores customer Active/Inactive status is named
+           "customer_statu" (missing trailing 's'). This is a legacy migration
+           artifact. The application code correctly references this typo'd name,
+           but it causes confusion for developers querying the database directly.
+  Fix:     Database migration to rename the column to "customer_status".
+
+  ISSUE 2: Denormalized Fields in Ticket_Master
+  ----------------------------------------------
+  Problem: Ticket_Master stores both FK references (e.g., Assigned_To as INT)
+           AND text copies (asm_name, rsm_name, customer_type, customer_address).
+           If master data is updated after ticket creation, the denormalized
+           copies become stale and inconsistent.
+  Reason:  Done for query performance (avoids extra JOINs on every ticket load).
+  Fix:     Accept the trade-off for now, OR migrate to always JOIN on demand and
+           remove the extra columns.
+
+  ISSUE 3: Plain-Text Password Fallback
+  --------------------------------------
+  Problem: The login route checks bcrypt.compare() first, then falls back to
+           checking if password === Password_Hash (plain text) for legacy data.
+           This is a security risk.
+  Fix:     Run a one-time migration to hash all plain-text passwords. Once done,
+           remove the if (!isMatch && password === user.Password_Hash) block.
+
+  ISSUE 4: Status_ID Inconsistency (5 vs 1 for Active)
+  -------------------------------------------------------
+  Problem: The activeOnly filter checks "Status_ID = 5 OR Status_ID = 1"
+           because some records were inserted with Status_ID = NULL or 1 (default)
+           before the Status_Master was properly seeded with 5=Active.
+  Fix:     Run a migration: UPDATE all tables SET Status_ID = 5 WHERE Status_ID = 1
+           or Status_ID IS NULL (for records that should be Active).
+           Then remove the OR Status_ID = 1 condition from all backend queries.
+
+  ISSUE 5: Open CORS Policy
+  --------------------------
+  Problem: cors() is configured to allow all origins.
+  Risk:    Any domain can make cross-origin API calls if server is accessible.
+  Fix:     cors({ origin: 'https://your-frontend-domain.com' }) in production.
+
+  ISSUE 6: Redundant Complaint_Type_Status Column
+  -------------------------------------------------
+  Problem: Complaint_Type_Master has both Status_ID (INT FK) and
+           Complaint_Type_Status (VARCHAR). These can fall out of sync.
+  Fix:     Pick one approach: either use Status_ID consistently OR keep the
+           VARCHAR but ensure it's always updated together with Status_ID.
+
+  ISSUE 7: No Formal Input Validation Library
+  ---------------------------------------------
+  Problem: Backend only has basic null/empty checks. No library (Joi, Zod,
+           express-validator) validates incoming payloads comprehensively.
+  Risk:    Invalid data types or out-of-range values may cause unhandled SQL errors.
+  Fix:     Add express-validator or Joi to validate request bodies on all routes.
+
+================================================================================
+12. FUTURE ENHANCEMENT RECOMMENDATIONS
+================================================================================
+
+  1. OTP-BASED PASSWORD RESET
+     Replace mobile-number matching with SMS or WhatsApp OTP for stronger
+     identity verification before allowing password changes.
+
+  2. ROLE-BASED ACCESS CONTROL (RBAC)
+     Currently all authenticated users can access all routes and pages.
+     Enforce permissions in:
+       - Frontend: show/hide nav items based on user.role
+       - Backend: middleware checks role before allowing sensitive operations
+     Roles to enforce: admin / agent / viewer
+
+  3. REAL-TIME TICKET UPDATES (WebSockets)
+     Integrate Socket.io to push ticket status changes to all connected
+     clients in real time, eliminating manual page refresh requirements.
+     Use case: Agent resolves a ticket -> manager's dashboard updates live.
+
+  4. FILE ATTACHMENTS ON TICKETS
+     Allow agents and customers to upload images, PDFs, or videos to
+     ticket records for better issue documentation and evidence tracking.
+     Storage: Local disk, AWS S3, or Azure Blob Storage.
+
+  5. EMAIL NOTIFICATIONS
+     Use NodeMailer or a cloud email API (SendGrid, AWS SES, Mailgun) to
+     send automated emails when:
+       - A new ticket is created
+       - A ticket is assigned to an agent
+       - Ticket status changes to Resolved or Closed
+
+  6. CUSTOMER SELF-SERVICE PORTAL
+     A separate public-facing mini-app where customers can:
+       - Log a new complaint using their mobile number
+       - Track status of their existing tickets
+     No admin login required -- authenticated by mobile OTP only.
+
+  7. API RATE LIMITING
+     Add express-rate-limit middleware to prevent API abuse:
+       - Login endpoint: max 5 attempts per minute per IP
+       - General API: max 200 requests per minute per user
+
+  8. AUTOMATED TESTING
+     - Backend: Jest unit tests for all route handlers and service functions
+     - Frontend: Playwright or Cypress for E2E testing of critical flows:
+       * Login flow
+       * Ticket creation with customer search
+       * Master data CRUD
+       * Report export
+
+  9. MOBILE APPLICATION
+     React Native app for field agents to:
+       - View and manage assigned tickets
+       - Search customers by mobile number
+       - Send WhatsApp notifications directly
+       - Capture location and photos for ticket evidence
+
+  10. DATABASE CLEANUP MIGRATION
+      - Fix customer_statu column name (rename to customer_status)
+      - Standardize all Status_ID values: 5=Active, 6=Inactive everywhere
+      - Remove redundant Complaint_Type_Status varchar column
+      - Consider removing denormalized text columns from Ticket_Master
+        and always JOIN fresh data instead
+
+  11. GEO-TAGGING DASHBOARD
+      Integrate the existing geo-tagging module to:
+        - Visualize distributor and customer locations on an interactive map
+        - Show heatmap of ticket density by area
+        - Filter by ASM/RSM territory boundaries
+
+================================================================================
+                           END OF DOCUMENT
+================================================================================
+  Generated:  17 March 2026
+  System:     Gyandhara Industries CRM v1.0
+  Type:       Technical Reference Documentation
+  Status:     Internal Use Only / Confidential
+================================================================================
